@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>ATM — Linux AT Monitor</title>
+  <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='img/atm-logo.jpg') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a href="/" class="brand" aria-label="ATM Home">
+          <img
+            src="{{ url_for('static', filename='img/atm-logo.jpg') }}"
+            alt=""
+            class="brand-logo"
+            width="28"
+            height="28"
+          >
+          <span class="brand-name">ATM</span>
+        </a>
+
+        <span class="topbar-divider" aria-hidden="true">/</span>
+
+        <nav class="nav-segmented" aria-label="Primary navigation">
+          <button type="button" class="nav-btn is-active" data-view="dashboard" aria-current="page">
+            Overview
+          </button>
+          <button type="button" class="nav-btn" data-view="history">
+            History
+          </button>
+        </nav>
+      </div>
+
+      <div class="status-strip" aria-label="System health">
+        <div class="status-item" id="itemWs" title="WebSocket connection status">
+          <span class="indicator indicator-muted" id="dotWs"></span>
+          <span class="status-key">Stream</span>
+          <span class="status-val" id="valWs">Connecting</span>
+        </div>
+        <div class="status-item" id="itemAtd" title="Linux atd daemon status">
+          <span class="indicator indicator-muted" id="dotAtd"></span>
+          <span class="status-key">atd</span>
+          <span class="status-val" id="valAtd">—</span>
+        </div>
+        <div class="status-item" id="itemAgent" title="ATM queue collector status">
+          <span class="indicator indicator-muted" id="dotAgent"></span>
+          <span class="status-key">Collector</span>
+          <span class="status-val" id="valAgent">—</span>
+        </div>
+        <div class="status-item status-sync" title="Last atq synchronization">
+          <span class="status-key">Sync</span>
+          <span class="status-val mono" id="valLastSync">—</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- ==================== OVERVIEW VIEW ==================== -->
+    <section id="viewDashboard" class="view-section">
+      <!-- Unified Telemetry Strip (clickable to filter) -->
+      <section class="metric-strip" aria-label="Task counts">
+        <button type="button" class="metric-cell" data-stat-filter="scheduled">
+          <span class="metric-head">
+            <span class="indicator indicator-scheduled"></span>
+            <span class="metric-label">Scheduled</span>
+          </span>
+          <span class="metric-value" id="statScheduled">0</span>
+          <span class="metric-sub">Queued in <code>atq</code></span>
+        </button>
+
+        <button type="button" class="metric-cell" data-stat-filter="running">
+          <span class="metric-head">
+            <span class="indicator indicator-running"></span>
+            <span class="metric-label">Running</span>
+          </span>
+          <span class="metric-value" id="statRunning">0</span>
+          <span class="metric-sub">Active executions</span>
+        </button>
+
+        <button type="button" class="metric-cell" data-stat-filter="completed">
+          <span class="metric-head">
+            <span class="indicator indicator-completed"></span>
+            <span class="metric-label">Completed</span>
+          </span>
+          <span class="metric-value" id="statCompleted">0</span>
+          <span class="metric-sub">Exit code 0</span>
+        </button>
+
+        <button type="button" class="metric-cell" data-stat-filter="failed">
+          <span class="metric-head">
+            <span class="indicator indicator-failed"></span>
+            <span class="metric-label">Failed</span>
+          </span>
+          <span class="metric-value" id="statFailed">0</span>
+          <span class="metric-sub">Non-zero exit</span>
+        </button>
+      </section>
+
+      <!-- Main Workbench -->
+      <div class="workbench">
+        <!-- Left: Jobs Table -->
+        <section class="surface jobs-surface">
+          <div class="surface-bar">
+            <div class="surface-title-group">
+              <h1 id="tasksTableHeading" class="surface-title">Jobs</h1>
+              <span class="count-tag mono" id="tasksCount">0</span>
+            </div>
+
+            <div class="surface-controls">
+              <div class="segmented-filter" role="group" aria-label="Filter by status">
+                <button type="button" class="seg-btn is-active" data-status="">All</button>
+                <button type="button" class="seg-btn" data-status="scheduled">Scheduled</button>
+                <button type="button" class="seg-btn" data-status="running">Running</button>
+                <button type="button" class="seg-btn" data-status="completed">Completed</button>
+                <button type="button" class="seg-btn" data-status="failed">Failed</button>
+                <button type="button" class="seg-btn" data-status="unknown">Unknown</button>
+              </div>
+
+              <div class="control-group">
+                <label class="sr-only" for="filterMode">Monitoring mode</label>
+                <select id="filterMode" class="input-ctrl select-ctrl">
+                  <option value="">All modes</option>
+                  <option value="advanced">atm-run</option>
+                  <option value="standard">atq only</option>
+                </select>
+
+                <button type="button" id="btnRefresh" class="icon-btn" title="Refresh now" aria-label="Refresh tasks">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/>
+                    <path d="M13.5 2.5v2.8h-2.8"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="tasksTableHeading" class="table-wrapper">
+            <table class="data-table tasks-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Command</th>
+                  <th scope="col">Scheduled</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Mode</th>
+                  <th scope="col" class="col-action"><span class="sr-only">Inspect</span></th>
+                </tr>
+              </thead>
+              <tbody id="tasksTableBody">
+                <tr>
+                  <td colspan="6" class="empty-cell">Loading jobs…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Right: Live Console -->
+        <aside class="surface console-surface" aria-label="Live execution monitor">
+          <div class="surface-bar">
+            <div class="surface-title-group">
+              <span class="indicator indicator-live" id="liveIndicator"></span>
+              <h2 class="surface-title">Live Output</h2>
+              <span class="console-scope mono" id="liveOutputTarget">all streams</span>
+            </div>
+            <button type="button" id="btnClearLive" class="text-btn">Clear</button>
+          </div>
+
+          <div class="activity-list" id="liveActivityList">
+            <p class="empty-note">Waiting for job activity…</p>
+          </div>
+
+          <div class="console-frame">
+            <div class="console-meta">
+              <span>STDOUT / STDERR</span>
+              <span id="liveLineCount" class="mono">0 lines</span>
+            </div>
+            <pre class="console-body" id="liveTerminal" aria-live="polite"></pre>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== HISTORY VIEW ==================== -->
+    <section id="viewHistory" class="view-section is-hidden">
+      <section class="surface">
+        <div class="surface-bar">
+          <div class="surface-title-group">
+            <h1 id="historyTableHeading" class="surface-title">Execution History</h1>
+            <span class="count-tag mono" id="historyCount">0</span>
+          </div>
+        </div>
+
+        <form id="historyFilters" class="filter-bar">
+          <input
+            type="search"
+            id="histSearch"
+            class="input-ctrl filter-search"
+            placeholder="Search by ID (AT-1, TASK-2) or command…"
+            aria-label="Search history"
+          >
+          <select id="histStatus" class="input-ctrl select-ctrl" aria-label="Filter by status">
+            <option value="">All finished</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="unknown">Unknown</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <select id="histMode" class="input-ctrl select-ctrl" aria-label="Filter by mode">
+            <option value="">All modes</option>
+            <option value="advanced">atm-run</option>
+            <option value="standard">atq only</option>
+          </select>
+          <input type="date" id="histFrom" class="input-ctrl" aria-label="From date" title="From date">
+          <input type="date" id="histTo" class="input-ctrl" aria-label="To date" title="To date">
+          <button type="submit" class="btn-solid">Apply</button>
+          <button type="button" id="btnResetHistory" class="btn-subtle">Reset</button>
+        </form>
+
+        <div tabindex="0" role="region" aria-labelledby="historyTableHeading" class="table-wrapper">
+          <table class="data-table history-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Command</th>
+                <th scope="col">Finished</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Status</th>
+                <th scope="col">Mode</th>
+                <th scope="col" class="col-action"><span class="sr-only">Logs</span></th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <tr>
+                <td colspan="7" class="empty-cell">No recorded executions yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- ==================== TASK DETAIL INSPECTOR ==================== -->
+  <dialog id="taskDetailDialog" closedby="any" aria-labelledby="dialogTitle" class="inspector-dialog">
+    <div class="inspector-header">
+      <div class="inspector-heading">
+        <div class="inspector-badges">
+          <span class="mono inspector-id" id="detailDisplayId">TASK-0</span>
+          <span class="status-cell" id="detailStatusBadge"></span>
+          <span class="mode-tag" id="detailModeBadge"></span>
+        </div>
+        <h2 id="dialogTitle" class="inspector-title">Job Inspector</h2>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" aria-label="Close inspector" title="Close (Esc)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>
+          </svg>
+        </button>
+      </form>
+    </div>
+
+    <div class="inspector-body">
+      <div class="callout is-hidden" id="detailStandardNotice">
+        <strong>Standard mode (atq):</strong> ATM monitors queue presence only. Output and exit code cannot be captured when this job leaves the queue.
+      </div>
+
+      <dl class="kv-grid">
+        <div class="kv-item">
+          <dt>Internal ID</dt>
+          <dd class="mono" id="detailInternalId">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>AT Job ID</dt>
+          <dd class="mono" id="detailAtJobId">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Exit Code</dt>
+          <dd class="mono" id="detailExitCode">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Duration</dt>
+          <dd class="mono" id="detailDuration">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Scheduled</dt>
+          <dd class="mono" id="detailScheduledAt">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Started</dt>
+          <dd class="mono" id="detailStartedAt">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Finished</dt>
+          <dd class="mono" id="detailFinishedAt">—</dd>
+        </div>
+        <div class="kv-item">
+          <dt>Mode</dt>
+          <dd id="detailModeText">—</dd>
+        </div>
+      </dl>
+
+      <div class="inspector-section">
+        <div class="inspector-section-bar">
+          <span class="section-label">Command</span>
+          <button type="button" id="btnCopyCmd" class="text-btn">Copy</button>
+        </div>
+        <pre class="code-box" id="detailCommand">—</pre>
+      </div>
+
+      <div class="inspector-section">
+        <div class="inspector-section-bar">
+          <span class="section-label">Execution Logs</span>
+          <div class="segmented-filter" role="tablist" aria-label="Filter log stream">
+            <button type="button" class="seg-btn stream-tab is-active" data-stream="all">All</button>
+            <button type="button" class="seg-btn stream-tab" data-stream="stdout">stdout</button>
+            <button type="button" class="seg-btn stream-tab" data-stream="stderr">stderr</button>
+            <button type="button" class="seg-btn stream-tab" data-stream="system">system</button>
+          </div>
+        </div>
+        <pre class="console-body inspector-logs" id="detailLogs">No logs recorded.</pre>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js" crossorigin="anonymous"></script>
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+</body>
+</html>
