@@ -181,6 +181,61 @@ def test_advanced_mode_lifecycle_and_history_filtering(app_bundle):
     assert event_names == ["task_started", "task_output", "task_completed"]
 
 
+def test_advanced_mode_auto_correlates_scheduled_at_job_without_at_job_id(app_bundle):
+    app, _, collector = app_bundle
+    scheduler = app.extensions["atm"]["scheduler"]
+    client = app.test_client()
+    headers = {"X-ATM-Token": "secret-test-token"}
+
+    # 1. Job is scheduled via `at` and discovered by `atq`
+    collector.jobs = [
+        ATJob(
+            at_job_id="26",
+            scheduled_at="2026-12-09T11:20:00Z",
+            queue="a",
+            owner="ubuntu",
+            command="Website backup",
+            monitoring_mode="advanced",
+        )
+    ]
+    scheduler.sync_once()
+    scheduled_id = client.get("/api/tasks").get_json()["tasks"][0]["id"]
+
+    # 2. `atd` executes `atm-run` without ATM_AT_JOB_ID -> must correlate to AT-26!
+    r_start = client.post(
+        "/api/agent/events",
+        headers=headers,
+        json={
+            "event": "task_started",
+            "command": "Website backup",
+            "timestamp": "2026-12-09T11:20:00Z",
+        },
+    )
+    assert r_start.status_code == 200
+    assert r_start.get_json()["task_id"] == scheduled_id
+
+    # 3. Job finishes and leaves `atq`
+    client.post(
+        "/api/agent/events",
+        headers=headers,
+        json={
+            "event": "task_completed",
+            "task_id": scheduled_id,
+            "exit_code": 0,
+            "timestamp": "2026-12-09T11:20:03Z",
+        },
+    )
+    collector.jobs = []
+    scheduler.sync_once()
+
+    tasks = client.get("/api/tasks").get_json()["tasks"]
+    assert len(tasks) == 1
+    assert tasks[0]["id"] == scheduled_id
+    assert tasks[0]["at_job_id"] == "26"
+    assert tasks[0]["status"] == "completed"
+    assert tasks[0]["exit_code"] == 0
+
+
 def test_optional_basic_auth_protects_dashboard_and_api():
     app, _ = create_app(
         config_override={

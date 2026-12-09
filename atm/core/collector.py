@@ -155,7 +155,8 @@ def detect_monitoring_mode(command: str) -> tuple[str, str]:
     if not is_advanced:
         return "standard", command
 
-    # Try to extract a friendly --name value if the command invokes ATM runner
+    # Try to extract a friendly --name value, or the wrapped command after `--`,
+    # so it matches `runner.py`'s display_command for automatic correlation.
     try:
         tokens = shlex.split(command)
         for idx, token in enumerate(tokens):
@@ -163,6 +164,11 @@ def detect_monitoring_mode(command: str) -> tuple[str, str]:
                 return "advanced", tokens[idx + 1]
             if token.startswith("--name="):
                 return "advanced", token.split("=", 1)[1]
+        if "--" in tokens:
+            dash_idx = tokens.index("--")
+            wrapped = " ".join(tokens[dash_idx + 1 :]).strip()
+            if wrapped:
+                return "advanced", wrapped
     except ValueError:
         pass
 

@@ -45,15 +45,17 @@ echo "/usr/local/bin/cleanup.sh" | at now + 2 minutes
 
 ATM detects the job via `atq`, displays its ID, scheduled time, and command, and marks it `unknown` once it leaves the queue (since `atq` does not expose exit codes or output).
 
-### Mode 2 – Advanced Monitoring (Full Logs & Exit Code)
+### Mode 2 – Advanced Monitoring (Exact Status, Exit Code & Live Logs)
 
-Wrap any command with `scripts/atm-run` — it automatically reads the local server URL and token from `config/config.py` (no environment variables needed):
+Schedule tracked `at` jobs in one command with `scripts/atm-at` (it wraps your command with `atm-run` automatically and requires no token setup):
 
 ```bash
-echo "/path/to/ATM/scripts/atm-run --name 'Website backup' -- /usr/local/bin/backup.sh" | at 19:30
+./scripts/atm-at --name "Website backup" "19:30" -- /usr/local/bin/backup.sh
+# or without --name:
+./scripts/atm-at "now + 1 minute" -- uname -a
 ```
 
-You can also test it immediately without waiting for `at`:
+You can also run `scripts/atm-run` directly without waiting for `at`:
 
 ```bash
 ./scripts/atm-run --name "Server diagnostic" -- uname -a

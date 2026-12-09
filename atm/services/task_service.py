@@ -479,10 +479,24 @@ class TaskService:
                     existing_row = conn.execute(
                         """
                         SELECT * FROM tasks
-                        WHERE at_job_id = ? AND status = 'scheduled'
+                        WHERE at_job_id = ? AND status IN ('scheduled', 'running')
                         ORDER BY id DESC LIMIT 1
                         """,
                         (at_job_id,),
+                    ).fetchone()
+                else:
+                    # `atd` does not inject ATM_AT_JOB_ID; correlate automatically
+                    # with the earliest scheduled/running advanced AT job matching `command`.
+                    existing_row = conn.execute(
+                        """
+                        SELECT * FROM tasks
+                        WHERE at_job_id IS NOT NULL
+                          AND monitoring_mode = 'advanced'
+                          AND status IN ('scheduled', 'running')
+                          AND command = ?
+                        ORDER BY scheduled_at ASC, id ASC LIMIT 1
+                        """,
+                        (command,),
                     ).fetchone()
 
                 if existing_row is not None:

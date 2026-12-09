@@ -873,6 +873,7 @@ pre,
 .inspector-dialog {
   width: min(760px, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
+  margin: auto;
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -882,12 +883,18 @@ pre,
   overflow: hidden;
 }
 
+.inspector-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
 .inspector-dialog::backdrop {
   background-color: rgba(4, 6, 10, 0.72);
   backdrop-filter: blur(2px);
 }
 
 .inspector-header {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -917,11 +924,13 @@ pre,
 }
 
 .inspector-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 1.15rem;
   overflow-y: auto;
-  max-height: calc(100vh - 8rem);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 1rem;
 }
 
@@ -944,7 +953,6 @@ pre,
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
-  overflow: hidden;
   margin: 0;
   background-color: var(--bg-base);
 }

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Schedule a Linux `at` job with automatic ATM Mode 2 tracking (exact status,
+# exit code, duration, and live stdout/stderr).
+#
+# Usage:
+#   ./scripts/atm-at "now + 1 minute" -- uname -a
+#   ./scripts/atm-at --name "Website backup" "19:30" -- /usr/local/bin/backup.sh
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNNER="${PROJECT_DIR}/scripts/atm-run"
+
+NAME=""
+TIME_ARGS=()
+CMD_ARGS=()
+PARSING_CMD=false
+
+while [ "$#" -gt 0 ]; do
+  if [ "$PARSING_CMD" = true ]; then
+    CMD_ARGS+=("$1")
+    shift
+    continue
+  fi
+  case "$1" in
+    --name)
+      NAME="${2:-}"
+      shift 2
+      ;;
+    --name=*)
+      NAME="${1#--name=}"
+      shift
+      ;;
+    --)
+      PARSING_CMD=true
+      shift
+      ;;
+    *)
+      TIME_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [ "${#TIME_ARGS[@]}" -eq 0 ] || [ "${#CMD_ARGS[@]}" -eq 0 ]; then
+  echo "Usage: $0 [--name 'Task Name'] <at-time-spec> -- <command> [args...]" >&2
+  echo "Example: $0 --name 'Backup' 'now + 2 minutes' -- /usr/local/bin/backup.sh" >&2
+  exit 2
+fi
+
+QUOTED_CMD=""
+for arg in "${CMD_ARGS[@]}"; do
+  QUOTED_CMD+=" $(printf '%q' "$arg")"
+done
+
+if [ -n "$NAME" ]; then
+  JOB_LINE="$(printf '%q' "$RUNNER") --name $(printf '%q' "$NAME") --${QUOTED_CMD}"
+else
+  JOB_LINE="$(printf '%q' "$RUNNER") --${QUOTED_CMD}"
+fi
+
+printf '%s\n' "$JOB_LINE" | at "${TIME_ARGS[@]}"

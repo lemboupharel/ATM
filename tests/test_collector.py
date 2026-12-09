@@ -81,3 +81,9 @@ def test_detect_monitoring_mode_standard_vs_advanced():
     )
     assert mode_adv == "advanced"
     assert cmd_adv == "Website backup"
+
+    mode_adv2, cmd_adv2 = detect_monitoring_mode(
+        "/opt/atm/scripts/atm-run -- uname -a"
+    )
+    assert mode_adv2 == "advanced"
+    assert cmd_adv2 == "uname -a"
