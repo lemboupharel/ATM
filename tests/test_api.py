@@ -12,17 +12,26 @@ class FakeCollector(ATCollector):
     def __init__(self) -> None:
         super().__init__()
         self.jobs: list[ATJob] = []
+        self.atd_running: bool = True
+        self.mail_outputs: dict[str, str] = {}
+        self.journal_errors: dict[str, str] = {}
 
     def collect_jobs(self) -> list[ATJob]:
         return list(self.jobs)
 
     def check_atd_status(self) -> dict:
         return {
-            "running": True,
-            "status": "active",
+            "running": self.atd_running,
+            "status": "active" if self.atd_running else "inactive",
             "atq_available": True,
-            "details": "mocked atd active",
+            "details": "mocked atd active" if self.atd_running else "mocked atd inactive",
         }
+
+    def read_at_job_mail_output(self, at_job_id: str, owner: str | None = None, max_bytes: int = 262_144) -> str | None:
+        return self.mail_outputs.get(at_job_id)
+
+    def check_atd_journal_errors(self, at_job_id: str) -> str | None:
+        return self.journal_errors.get(at_job_id)
 
 
 @pytest.fixture()
@@ -60,16 +69,18 @@ def test_health_and_system_status(app_bundle):
     assert "stats" in body
 
 
-def test_standard_mode_disappearance_marks_unknown_never_completed(app_bundle):
+def test_standard_mode_executed_cancelled_and_unknown_transitions(app_bundle):
     app, _, collector = app_bundle
     scheduler = app.extensions["atm"]["scheduler"]
     client = app.test_client()
 
-    # 1. Job appears in atq (Mode 1 - standard)
+    # 1. Job scheduled in the past (reached execution time) while atd is active -> completed + mail output
+    collector.atd_running = True
+    collector.mail_outputs["101"] = "Cleanup finished OK"
     collector.jobs = [
         ATJob(
             at_job_id="101",
-            scheduled_at="2026-12-07T21:00:00Z",
+            scheduled_at="2020-01-01T00:00:00Z",
             queue="a",
             owner="ubuntu",
             command="/usr/local/bin/cleanup.sh",
@@ -77,22 +88,56 @@ def test_standard_mode_disappearance_marks_unknown_never_completed(app_bundle):
         )
     ]
     scheduler.sync_once()
+    task_101 = client.get("/api/tasks").get_json()["tasks"][0]["id"]
 
-    resp = client.get("/api/tasks")
-    assert resp.status_code == 200
-    data = resp.get_json()
-    assert data["stats"]["scheduled"] == 1
-    task_id = data["tasks"][0]["id"]
-    assert data["tasks"][0]["monitoring_mode"] == "standard"
-
-    # 2. Job disappears from atq -> must become 'unknown', NOT 'completed'
     collector.jobs = []
     scheduler.sync_once()
 
-    detail = client.get(f"/api/tasks/{task_id}").get_json()
-    assert detail["status"] == "unknown"
-    assert detail["exit_code"] is None
-    assert any("cannot be verified" in log["message"] for log in detail["logs"])
+    detail_101 = client.get(f"/api/tasks/{task_101}").get_json()
+    assert detail_101["status"] == "completed"
+    assert detail_101["exit_code"] is None
+    assert any(l["message"] == "Cleanup finished OK" and l["stream"] == "stdout" for l in detail_101["logs"])
+
+    # 2. Job removed well before its future scheduled time (atrm) -> cancelled
+    collector.jobs = [
+        ATJob(
+            at_job_id="102",
+            scheduled_at="2099-01-01T00:00:00Z",
+            queue="a",
+            owner="ubuntu",
+            command="echo future",
+            monitoring_mode="standard",
+        )
+    ]
+    scheduler.sync_once()
+    task_102 = [t for t in client.get("/api/tasks").get_json()["tasks"] if t["at_job_id"] == "102"][0]["id"]
+
+    collector.jobs = []
+    scheduler.sync_once()
+
+    detail_102 = client.get(f"/api/tasks/{task_102}").get_json()
+    assert detail_102["status"] == "cancelled"
+
+    # 3. Job leaves queue while atd is inactive -> unknown
+    collector.atd_running = False
+    collector.jobs = [
+        ATJob(
+            at_job_id="103",
+            scheduled_at="2020-01-01T00:00:00Z",
+            queue="a",
+            owner="ubuntu",
+            command="echo mystery",
+            monitoring_mode="standard",
+        )
+    ]
+    scheduler.sync_once()
+    task_103 = [t for t in client.get("/api/tasks").get_json()["tasks"] if t["at_job_id"] == "103"][0]["id"]
+
+    collector.jobs = []
+    scheduler.sync_once()
+
+    detail_103 = client.get(f"/api/tasks/{task_103}").get_json()
+    assert detail_103["status"] == "unknown"
 
 
 def test_agent_events_require_valid_token(app_bundle):

@@ -271,7 +271,7 @@
 
     <div class="inspector-body">
       <div class="callout is-hidden" id="detailStandardNotice">
-        <strong>Standard mode (atq only):</strong> Linux <code>atq</code> only shows queued jobs and never exposes exit codes or stdout/stderr after execution, so finished standard jobs are marked <code>Unknown</code>. Schedule with <code>./scripts/atm-at "now + 1 min" -- your_command</code> (or <code>atm-run</code>) to capture exact status, exit code, and live logs.
+        <strong>Standard mode (atq):</strong> Tracked automatically via Linux <code>atq</code> / <code>atd</code>. Linux <code>atd</code> does not expose numeric exit codes; local mail output is captured automatically when available.
       </div>
 
       <dl class="kv-grid">

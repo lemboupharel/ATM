@@ -6,12 +6,15 @@ Strictly read-only: uses `atq` and `at -c <id>` without modifying any internal
 
 from __future__ import annotations
 
+import getpass
+import os
 import re
 import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 # Standard Ubuntu/Debian atq format:
@@ -268,3 +271,68 @@ class ATCollector:
             "atq_available": atq_available,
             "details": "Unable to determine atd daemon status",
         }
+
+    def read_at_job_mail_output(
+        self, at_job_id: str, owner: str | None = None, max_bytes: int = 262_144
+    ) -> str | None:
+        """Read-only lookup of `atd` mail output for `at_job_id` in local mbox."""
+        if not at_job_id or not at_job_id.isdigit():
+            return None
+
+        user = owner or getpass.getuser()
+        candidates = (
+            Path("/var/mail") / user,
+            Path("/var/spool/mail") / user,
+        )
+        subject_re = re.compile(
+            rf"^Subject:\s*Output from your job\s+{re.escape(at_job_id)}\b",
+            re.IGNORECASE | re.MULTILINE,
+        )
+
+        for mbox_path in candidates:
+            if not mbox_path.is_file() or not os.access(mbox_path, os.R_OK):
+                continue
+            try:
+                size = mbox_path.stat().st_size
+                with mbox_path.open("rb") as fh:
+                    if size > max_bytes:
+                        fh.seek(size - max_bytes)
+                    raw = fh.read().decode("utf-8", errors="replace")
+            except OSError:
+                continue
+
+            # Split mbox into messages starting with "From "
+            messages = re.split(r"(?m)^From ", raw)
+            for msg in reversed(messages):
+                if subject_re.search(msg):
+                    parts = re.split(r"\r?\n\r?\n", msg, maxsplit=1)
+                    if len(parts) == 2:
+                        body = parts[1].strip()
+                        if body:
+                            return body
+        return None
+
+    def check_atd_journal_errors(self, at_job_id: str) -> str | None:
+        """Best-effort read-only check of `journalctl -u atd` for job errors."""
+        if not at_job_id or not at_job_id.isdigit():
+            return None
+        res = self._run(
+            ["journalctl", "-u", "atd", "--no-pager", "-n", "30", "--output=short-iso"]
+        )
+        if res is None or res.returncode != 0 or not res.stdout:
+            return None
+
+        error_markers = (
+            "execution directory inaccessible",
+            "cannot open",
+            "failed to",
+            "permission denied",
+            "error",
+        )
+        for line in reversed(res.stdout.splitlines()):
+            low = line.lower()
+            if (f"job {at_job_id}" in low or f"a{at_job_id}" in low) and any(
+                m in low for m in error_markers
+            ):
+                return line.strip()
+        return None

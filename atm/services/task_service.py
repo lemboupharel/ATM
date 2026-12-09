@@ -191,7 +191,13 @@ class TaskService:
             "message": safe_message,
         }
 
-    def sync_from_atq(self, at_jobs: list[ATJob]) -> dict[str, int]:
+    def sync_from_atq(
+        self,
+        at_jobs: list[ATJob],
+        *,
+        atd_running: bool = False,
+        collector: Any = None,
+    ) -> dict[str, int]:
         """Reconcile a fresh `atq` snapshot against the SQLite task table."""
         now = utc_now_iso()
         seen_ids: set[str] = set()
@@ -345,24 +351,91 @@ class TaskService:
                     continue
 
                 if task.monitoring_mode == "standard":
-                    # Never fabricate 'completed' when a standard job leaves `atq`.
+                    sched_dt = None
+                    if task.scheduled_at:
+                        try:
+                            sched_dt = datetime.fromisoformat(
+                                task.scheduled_at.replace("Z", "+00:00")
+                            )
+                        except ValueError:
+                            sched_dt = None
+
+                    # 1. Removed well before scheduled time -> cancelled (e.g. atrm)
+                    if (
+                        task.status == "scheduled"
+                        and sched_dt is not None
+                        and (sched_dt - now_dt) > timedelta(seconds=15)
+                    ):
+                        new_status = "cancelled"
+                        emit_name = "task_updated"
+                        started_val = task.started_at
+                        log_msg = "Job removed from AT queue before its scheduled time (cancelled)."
+                    # 2. Was running (`=`) OR reached scheduled time while `atd` is active -> executed
+                    elif task.status == "running" or (
+                        atd_running
+                        and sched_dt is not None
+                        and (sched_dt - now_dt) <= timedelta(seconds=15)
+                    ):
+                        journal_err = (
+                            collector.check_atd_journal_errors(task.at_job_id)
+                            if collector is not None and task.at_job_id
+                            else None
+                        )
+                        mail_output = (
+                            collector.read_at_job_mail_output(task.at_job_id, task.owner)
+                            if collector is not None and task.at_job_id
+                            else None
+                        )
+                        started_val = task.started_at or task.scheduled_at or now
+                        if journal_err:
+                            new_status = "failed"
+                            emit_name = "task_failed"
+                            log_msg = f"atd reported an execution error: {journal_err}"
+                        else:
+                            new_status = "completed"
+                            emit_name = "task_completed"
+                            log_msg = (
+                                "Executed by atd (standard atq mode — Linux atd "
+                                "does not report numeric exit codes)."
+                            )
+
+                        if mail_output:
+                            for out_line in mail_output.splitlines()[:200]:
+                                conn.execute(
+                                    """
+                                    INSERT INTO task_logs (task_id, timestamp, stream, message)
+                                    VALUES (?, ?, 'stdout', ?)
+                                    """,
+                                    (task.id, now, self._truncate_message(out_line)),
+                                )
+                    # 3. Left queue while atd is inactive or schedule unknown -> unknown
+                    else:
+                        new_status = "unknown"
+                        emit_name = "task_updated"
+                        started_val = task.started_at
+                        log_msg = (
+                            "Task left the AT queue while atd was inactive; "
+                            "execution outcome could not be verified."
+                        )
+
                     conn.execute(
                         """
                         UPDATE tasks
-                        SET status = 'unknown', finished_at = ?, updated_at = ?
+                        SET status = ?, started_at = ?, finished_at = ?, updated_at = ?
                         WHERE id = ?
                         """,
-                        (now, now, task.id),
+                        (new_status, started_val, now, now, task.id),
                     )
                     conn.execute(
                         """
                         INSERT INTO task_logs (task_id, timestamp, stream, message)
-                        VALUES (?, ?, 'system', ?)
+                        VALUES (?, ?, ?, ?)
                         """,
                         (
                             task.id,
                             now,
-                            "Task left the AT queue. Outcome cannot be verified in standard monitoring mode.",
+                            "stderr" if new_status == "failed" else "system",
+                            log_msg,
                         ),
                     )
                     upd_row = conn.execute(
@@ -371,12 +444,12 @@ class TaskService:
                     task_dict = Task.from_row(upd_row).to_dict()
                     events_to_emit.append(
                         (
-                            "task_updated",
+                            emit_name,
                             {
                                 "task_id": task.id,
                                 "at_job_id": task.at_job_id,
                                 "command": task_dict["command"],
-                                "status": "unknown",
+                                "status": new_status,
                                 "timestamp": now,
                                 "task": task_dict,
                             },

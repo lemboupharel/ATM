@@ -23,7 +23,7 @@ class Config:
     )
 
     # Polling interval (seconds) for checking `atq` and `atd` status
-    POLL_INTERVAL_SECONDS: float = float(os.environ.get("ATM_POLL_INTERVAL", "5"))
+    POLL_INTERVAL_SECONDS: float = float(os.environ.get("ATM_POLL_INTERVAL", "2"))
 
     # Shared token required for Mode 2 (ATM Runner/Agent) event ingestion
     AGENT_TOKEN: str = os.environ.get("ATM_AGENT_TOKEN", "change-me-agent-token")

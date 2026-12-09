@@ -22,7 +22,7 @@ class ATScheduler:
         collector: ATCollector,
         task_service: TaskService,
         event_bus: EventBus,
-        poll_interval: float = 5.0,
+        poll_interval: float = 2.0,
     ) -> None:
         self.collector = collector
         self.task_service = task_service
@@ -64,7 +64,11 @@ class ATScheduler:
         try:
             atd_status = self.collector.check_atd_status()
             jobs = self.collector.collect_jobs()
-            summary = self.task_service.sync_from_atq(jobs)
+            summary = self.task_service.sync_from_atq(
+                jobs,
+                atd_running=bool(atd_status.get("running")),
+                collector=self.collector,
+            )
             now = utc_now_iso()
             with self._state_lock:
                 self._atd_status = atd_status
