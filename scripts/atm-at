@@ -48,15 +48,20 @@ if [ "${#TIME_ARGS[@]}" -eq 0 ] || [ "${#CMD_ARGS[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# POSIX /bin/sh (dash on Ubuntu) safe single-quoting
+sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 QUOTED_CMD=""
 for arg in "${CMD_ARGS[@]}"; do
-  QUOTED_CMD+=" $(printf '%q' "$arg")"
+  QUOTED_CMD+=" $(sh_quote "$arg")"
 done
 
 if [ -n "$NAME" ]; then
-  JOB_LINE="$(printf '%q' "$RUNNER") --name $(printf '%q' "$NAME") --${QUOTED_CMD}"
+  JOB_LINE="$(sh_quote "$RUNNER") --name $(sh_quote "$NAME") --${QUOTED_CMD}"
 else
-  JOB_LINE="$(printf '%q' "$RUNNER") --${QUOTED_CMD}"
+  JOB_LINE="$(sh_quote "$RUNNER") --${QUOTED_CMD}"
 fi
 
 printf '%s\n' "$JOB_LINE" | at "${TIME_ARGS[@]}"
